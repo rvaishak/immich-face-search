@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0f0f0f" />
+  <title>Immich Face Search</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f0f0f;
+      --surface: #1a1a1a;
+      --border: #2a2a2a;
+      --text: #e0e0e0;
+      --muted: #888;
+      --accent: #4f87ff;
+      --success: #4caf50;
+      --warn-bg: #2e2a1a;
+      --warn-text: #ccbb66;
+      --err-bg: #2e1a1a;
+      --err-text: #cc8888;
+      --radius: 12px;
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    html, body { height: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100dvh;
+      overflow-x: hidden;
+    }
+
+    /* ── Header ─────────────────────────────────────────────────── */
+    header {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(15,15,15,0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 0.9rem 1.25rem;
+      padding-top: calc(0.9rem + env(safe-area-inset-top, 0px));
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    }
+    .header-title h1 { font-size: 1.1rem; font-weight: 700; color: #fff; }
+    .header-title p  { font-size: 0.75rem; color: var(--muted); margin-top: 1px; }
+
+    .sync-pill {
+      display: flex; align-items: center; gap: 6px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 20px; padding: 0.3rem 0.7rem;
+      font-size: 0.72rem; color: var(--muted); white-space: nowrap; flex-shrink: 0;
+    }
+    .sync-dot { width: 7px; height: 7px; border-radius: 50%; background: #555; flex-shrink: 0; }
+    .sync-dot.syncing { background: #f0a030; animation: pulse 1s infinite; }
+    .sync-dot.ready   { background: var(--success); }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.35} }
+
+    /* ── Main layout ─────────────────────────────────────────────── */
+    .page { max-width: 700px; margin: 0 auto; padding: 1.25rem; }
+
+    /* ── Capture card ─────────────────────────────────────────────── */
+    .capture-card {
+      background: var(--surface);
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 2rem 1.5rem;
+      text-align: center;
+      transition: border-color 0.2s;
+      cursor: default;
+    }
+    .capture-card.dragover { border-color: var(--accent); background: #161e2e; }
+
+    .capture-buttons {
+      display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap;
+    }
+
+    .capture-btn {
+      display: flex; flex-direction: column; align-items: center; gap: 0.5rem;
+      background: var(--bg); border: 1.5px solid var(--border);
+      border-radius: var(--radius); padding: 1.2rem 2rem;
+      cursor: pointer; color: var(--text);
+      font-family: inherit; font-size: 0.85rem;
+      transition: border-color 0.15s, background 0.15s, transform 0.1s;
+      min-width: 130px; flex: 1; max-width: 200px;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .capture-btn:active { transform: scale(0.97); }
+    .capture-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .capture-btn.primary:hover { background: #6a99ff; border-color: #6a99ff; }
+    .capture-btn:not(.primary):hover { border-color: var(--accent); background: #161e2e; }
+    .capture-btn .icon { font-size: 2rem; }
+    .capture-btn .label { font-weight: 500; }
+
+    .drop-hint { font-size: 0.78rem; color: #555; margin-top: 1rem; }
+    @media (max-width: 480px) { .drop-hint { display: none; } }
+
+    /* ── Status ──────────────────────────────────────────────────── */
+    .status { padding: 0.9rem 1.1rem; border-radius: 10px; font-size: 0.88rem; margin-top: 1.25rem; line-height: 1.5; }
+    .status.loading { background: #1a1a2e; color: #8899cc; border: 1px solid #2a3a5a; }
+    .status.error   { background: var(--err-bg); color: var(--err-text); border: 1px solid #5a2a2a; }
+    .status.warning { background: var(--warn-bg); color: var(--warn-text); border: 1px solid #5a4a2a; }
+    .spinner {
+      display: inline-block; width: 14px; height: 14px;
+      border: 2px solid #4f87ff44; border-top-color: var(--accent);
+      border-radius: 50%; animation: spin 0.8s linear infinite;
+      vertical-align: middle; margin-right: 0.5rem;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Face picker ─────────────────────────────────────────────── */
+    .section { margin-top: 1.5rem; }
+    .section-title { font-size: 0.82rem; color: var(--muted); margin-bottom: 0.85rem; font-weight: 500; }
+
+    .face-grid {
+      display: flex; gap: 12px; flex-wrap: wrap;
+    }
+    .face-option {
+      width: 96px; height: 96px;
+      border-radius: var(--radius); overflow: hidden;
+      cursor: pointer;
+      border: 3px solid var(--border);
+      background: var(--surface);
+      transition: border-color 0.15s, transform 0.15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .face-option:hover, .face-option:focus { border-color: var(--accent); outline: none; }
+    .face-option:active { transform: scale(0.95); }
+    .face-option img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    @media (max-width: 480px) {
+      .face-option { width: 80px; height: 80px; }
+    }
+
+    /* ── Match result ─────────────────────────────────────────────── */
+    .person-card {
+      display: flex; align-items: center; gap: 1rem;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 1rem;
+      margin-top: 1.25rem;
+    }
+    .person-card img {
+      width: 68px; height: 68px; border-radius: 50%;
+      object-fit: cover; border: 2px solid var(--accent); flex-shrink: 0;
+    }
+    .person-info h2  { font-size: 1.05rem; color: #fff; }
+    .person-info .meta { font-size: 0.78rem; color: var(--muted); margin-top: 3px; }
+    .confidence-badge {
+      display: inline-block; font-size: 0.72rem;
+      background: #1e3a1e; color: #6fcf6f;
+      border-radius: 5px; padding: 2px 7px; margin-top: 5px;
+    }
+
+    /* ── Photo grid ──────────────────────────────────────────────── */
+    .grid-header { font-size: 0.82rem; color: var(--muted); margin-top: 1.25rem; margin-bottom: 0.75rem; }
+    .photo-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+      gap: 5px;
+    }
+    @media (max-width: 480px) {
+      .photo-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+    .photo-grid .thumb {
+      aspect-ratio: 1; overflow: hidden; border-radius: 5px;
+      cursor: pointer; background: var(--surface);
+    }
+    .photo-grid .thumb img {
+      width: 100%; height: 100%; object-fit: cover;
+      opacity: 0; transition: opacity 0.2s, transform 0.2s;
+    }
+    .photo-grid .thumb img.loaded { opacity: 1; }
+    .photo-grid .thumb:hover img { transform: scale(1.05); }
+
+    /* ── Action buttons ──────────────────────────────────────────── */
+    .actions { display: flex; gap: 0.75rem; margin-top: 1.25rem; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 0.4rem;
+      padding: 0.6rem 1.1rem; border-radius: 8px; border: none;
+      cursor: pointer; font-size: 0.84rem; font-family: inherit;
+      transition: background 0.15s;
+      -webkit-tap-highlight-color: transparent;
+      min-height: 44px;
+    }
+    .btn-ghost { background: #222; color: #aaa; border: 1px solid #333; }
+    .btn-ghost:hover { background: #2a2a2a; }
+
+    /* ── Upload preview strip ────────────────────────────────────── */
+    .upload-preview-strip {
+      display: none; align-items: center; gap: 0.75rem;
+      margin-top: 1.25rem;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 0.75rem;
+    }
+    .upload-preview-strip.visible { display: flex; }
+    .upload-preview-strip img {
+      width: 60px; height: 60px; border-radius: 8px;
+      object-fit: cover; flex-shrink: 0;
+    }
+    .upload-preview-strip .preview-info { font-size: 0.8rem; color: var(--muted); }
+
+    /* ── Bottom padding ──────────────────────────────────────────── */
+    .page { padding-bottom: calc(1.5rem + var(--safe-bottom)); }
+
+    /* ── Lightbox ─────────────────────────────────────────────────── */
+    .lightbox {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0,0,0,0.95); z-index: 1000;
+      align-items: center; justify-content: center;
+      padding: 1rem;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 100%; max-height: 90dvh; object-fit: contain; border-radius: 8px; }
+    .lightbox-bar {
+      position: absolute; top: max(1rem, env(safe-area-inset-top,0px)); left: 0; right: 0;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 1.25rem; pointer-events: none;
+    }
+    .lightbox-bar > * { pointer-events: all; }
+    .lightbox .close, .lightbox .save-btn {
+      font-size: 1.5rem; color: #fff; cursor: pointer; opacity: 0.75;
+      line-height: 1; padding: 0.25rem; min-width: 44px; min-height: 44px;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(0,0,0,0.45); border-radius: 50%; border: none;
+      font-family: inherit; transition: opacity 0.15s, background 0.15s;
+    }
+    .lightbox .close:hover, .lightbox .save-btn:hover { opacity: 1; background: rgba(0,0,0,0.7); }
+    .lightbox .save-btn { font-size: 1.2rem; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="header-title">
+    <h1>Face Search</h1>
+    <p>Find photos by face</p>
+  </div>
+  <div class="sync-pill">
+    <div class="sync-dot" id="syncDot"></div>
+    <span id="syncText">…</span>
+  </div>
+</header>
+
+<div class="page">
+
+  <!-- Capture card -->
+  <div class="capture-card" id="captureCard">
+    <div class="capture-buttons">
+      <button class="capture-btn primary" id="selfieBtn" aria-label="Take a selfie">
+        <span class="icon">🤳</span>
+        <span class="label">Take Selfie</span>
+      </button>
+      <button class="capture-btn" id="galleryBtn" aria-label="Choose from gallery">
+        <span class="icon">🖼</span>
+        <span class="label">Choose Photo</span>
+      </button>
+    </div>
+    <div class="drop-hint">or drag &amp; drop a photo here</div>
+  </div>
+
+  <!-- Hidden file inputs -->
+  <input type="file" id="selfieInput"  accept="image/*" capture="user" style="display:none">
+  <input type="file" id="galleryInput" accept="image/*" style="display:none">
+
+  <!-- Upload preview strip (shown after upload) -->
+  <div class="upload-preview-strip" id="previewStrip">
+    <img id="previewImg" src="" alt="Uploaded photo" />
+    <div class="preview-info" id="previewInfo">Analysing…</div>
+  </div>
+
+  <!-- Status messages -->
+  <div id="status"></div>
+
+  <!-- Face picker (multiple faces) -->
+  <div class="section" id="facePickerSection" style="display:none">
+    <div class="section-title">Multiple faces detected — tap one to search:</div>
+    <div class="face-grid" id="faceGrid"></div>
+  </div>
+
+  <!-- Match result -->
+  <div id="resultSection" style="display:none">
+    <div class="person-card" id="personCard">
+      <img id="personThumb" src="" alt="Person" />
+      <div class="person-info">
+        <h2 id="personName"></h2>
+        <div class="meta" id="personMeta"></div>
+        <span class="confidence-badge" id="personConfidence"></span>
+      </div>
+    </div>
+
+    <div class="grid-header" id="gridHeader"></div>
+    <div class="photo-grid" id="photoGrid"></div>
+
+    <div class="actions">
+      <button class="btn btn-ghost" onclick="reset()">↩ New Search</button>
+      <button class="btn btn-ghost" id="backFacesBtn" onclick="backToFacePicker()" style="display:none">← Other Face</button>
+    </div>
+  </div>
+
+
+</div>
+
+<!-- Lightbox -->
+<div class="lightbox" id="lightbox">
+  <div class="lightbox-bar">
+    <button class="save-btn" id="saveBtn" onclick="saveImage()" title="Save to gallery">⬇</button>
+    <button class="close" onclick="closeLightbox()" title="Close">✕</button>
+  </div>
+  <img id="lightboxImg" src="" alt="" />
+</div>
+
+<script>
+  // ── State ────────────────────────────────────────────────────────
+  let detectedFaces  = [];
+  let currentUploadId = null;
+  let previewUrl     = null;
+
+  // ── Inputs ───────────────────────────────────────────────────────
+  document.getElementById('selfieBtn').addEventListener('click',  () => document.getElementById('selfieInput').click());
+  document.getElementById('galleryBtn').addEventListener('click', () => document.getElementById('galleryInput').click());
+  document.getElementById('selfieInput').addEventListener('change',  e => { if (e.target.files[0]) handleFile(e.target.files[0]); });
+  document.getElementById('galleryInput').addEventListener('change', e => { if (e.target.files[0]) handleFile(e.target.files[0]); });
+
+  // Desktop drag & drop
+  const card = document.getElementById('captureCard');
+  card.addEventListener('dragover', e => { e.preventDefault(); card.classList.add('dragover'); });
+  card.addEventListener('dragleave', () => card.classList.remove('dragover'));
+  card.addEventListener('drop', e => {
+    e.preventDefault(); card.classList.remove('dragover');
+    if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+  });
+
+  // ── Sync status ──────────────────────────────────────────────────
+  async function pollSync() {
+    try {
+      const d = await fetch('/api/sync/status').then(r => r.json());
+      const dot = document.getElementById('syncDot');
+      const txt = document.getElementById('syncText');
+      if (d.syncing) {
+        dot.className = 'sync-dot syncing';
+        txt.textContent = 'Syncing…';
+      } else if (d.matrixLoaded) {
+        dot.className = 'sync-dot ready';
+        txt.textContent = `${d.storedFaces.toLocaleString()} faces`;
+      } else {
+        dot.className = 'sync-dot';
+        txt.textContent = 'Building…';
+      }
+    } catch {}
+  }
+  pollSync();
+  setInterval(pollSync, 5000);
+
+  // ── File handling ─────────────────────────────────────────────────
+  async function handleFile(file) {
+    if (!file.type.startsWith('image/')) { showError('Please upload an image file.'); return; }
+
+    previewUrl = URL.createObjectURL(file);
+    showPreview(previewUrl, 'Detecting faces…');
+    clearResults();
+    showLoading('Detecting faces…');
+
+    const fd = new FormData();
+    fd.append('photo', file);
+
+    try {
+      const res  = await fetch('/api/detect', { method: 'POST', body: fd });
+      const data = await res.json();
+
+      if (res.status === 503) {
+        showWarning(`${data.detail} <button class="btn btn-ghost" style="margin-left:.5rem;padding:.3rem .7rem;min-height:auto" onclick="handleFile(document.getElementById('galleryInput').files[0]||document.getElementById('selfieInput').files[0])">Retry</button>`);
+        return;
+      }
+      if (!res.ok) { showError(data.detail || 'Detection failed.'); return; }
+
+      currentUploadId = data.upload_id;
+      detectedFaces   = data.faces;
+      clearStatus();
+
+      if (detectedFaces.length === 1) {
+        doMatch(detectedFaces[0].encoding);
+      } else {
+        showFacePicker(detectedFaces);
+      }
+    } catch (err) { showError('Network error: ' + err.message); }
+  }
+
+  function showFacePicker(faces) {
+    const grid = document.getElementById('faceGrid');
+    grid.innerHTML = '';
+    faces.forEach(face => {
+      const btn = document.createElement('button');
+      btn.className = 'face-option';
+      btn.setAttribute('aria-label', `Face ${face.index + 1}`);
+      const img = document.createElement('img');
+      img.src = face.crop; img.alt = '';
+      btn.appendChild(img);
+      btn.addEventListener('click', () => doMatch(face.encoding));
+      grid.appendChild(btn);
+    });
+    document.getElementById('facePickerSection').style.display = 'block';
+  }
+
+  async function doMatch(encodingB64) {
+    document.getElementById('facePickerSection').style.display = 'none';
+    showLoading('Searching library…');
+    updatePreviewInfo('Searching library…');
+
+    try {
+      const res  = await fetch('/api/match', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ encoding: encodingB64, upload_id: currentUploadId }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        showError(data.detail || 'Match failed.');
+        if (detectedFaces.length > 1) showFacePicker(detectedFaces);
+        return;
+      }
+      clearStatus();
+      showResult(data);
+    } catch (err) { showError('Network error: ' + err.message); }
+  }
+
+  function showResult(data) {
+    document.getElementById('personThumb').src      = data.person.thumbnailUrl;
+    document.getElementById('personName').textContent  = data.person.name || 'Unnamed Person';
+    document.getElementById('personMeta').textContent  = `${data.person.assetCount} photo${data.person.assetCount !== 1 ? 's' : ''} in library`;
+    document.getElementById('personConfidence').textContent = `${Math.round((1 - data.distance) * 100)}% match`;
+    document.getElementById('backFacesBtn').style.display = detectedFaces.length > 1 ? 'inline-flex' : 'none';
+
+    const grid = document.getElementById('photoGrid');
+    document.getElementById('gridHeader').textContent = `${data.assets.length} photo${data.assets.length !== 1 ? 's' : ''} found`;
+    grid.innerHTML = '';
+
+    data.assets.forEach(asset => {
+      const div = document.createElement('div');
+      div.className = 'thumb';
+      const img = document.createElement('img');
+      img.loading = 'lazy'; img.src = asset.thumbUrl;
+      img.addEventListener('load', () => img.classList.add('loaded'));
+      img.addEventListener('click', () => openLightbox(asset.previewUrl));
+      div.appendChild(img); grid.appendChild(div);
+    });
+
+    updatePreviewInfo(data.person.name || 'Match found');
+    document.getElementById('resultSection').style.display = 'block';
+  }
+
+  function backToFacePicker() {
+    document.getElementById('resultSection').style.display = 'none';
+    clearStatus();
+    showFacePicker(detectedFaces);
+  }
+
+  function reset() {
+    document.getElementById('selfieInput').value  = '';
+    document.getElementById('galleryInput').value = '';
+    previewUrl = null; currentUploadId = null; detectedFaces = [];
+    clearResults();
+    clearStatus();
+    document.getElementById('previewStrip').classList.remove('visible');
+  }
+
+  // ── UI helpers ───────────────────────────────────────────────────
+  function clearResults() {
+    document.getElementById('resultSection').style.display   = 'none';
+    document.getElementById('facePickerSection').style.display = 'none';
+    document.getElementById('photoGrid').innerHTML = '';
+  }
+  function clearStatus() { document.getElementById('status').innerHTML = ''; }
+
+  function showPreview(src, info) {
+    const strip = document.getElementById('previewStrip');
+    document.getElementById('previewImg').src = src;
+    document.getElementById('previewInfo').textContent = info;
+    strip.classList.add('visible');
+  }
+  function updatePreviewInfo(text) {
+    document.getElementById('previewInfo').textContent = text;
+  }
+
+  function showLoading(msg) { document.getElementById('status').innerHTML = `<div class="status loading"><span class="spinner"></span>${msg}</div>`; }
+  function showError(msg)   { document.getElementById('status').innerHTML = `<div class="status error">⚠ ${msg}</div>`; }
+  function showWarning(msg) { document.getElementById('status').innerHTML = `<div class="status warning">⏳ ${msg}</div>`; }
+
+  // ── Lightbox ─────────────────────────────────────────────────────
+  let _lightboxSrc = '';
+
+  function openLightbox(src) {
+    _lightboxSrc = src;
+    document.getElementById('lightboxImg').src = src;
+    document.getElementById('lightbox').classList.add('open');
+  }
+  function closeLightbox() {
+    document.getElementById('lightbox').classList.remove('open');
+    document.getElementById('lightboxImg').src = '';
+    _lightboxSrc = '';
+  }
+  document.getElementById('lightbox').addEventListener('click', e => { if (e.target === document.getElementById('lightbox')) closeLightbox(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLightbox(); });
+
+  async function saveImage() {
+    if (!_lightboxSrc) return;
+    const btn = document.getElementById('saveBtn');
+    btn.textContent = '…'; btn.disabled = true;
+    try {
+      const res = await fetch(_lightboxSrc);
+      const blob = await res.blob();
+      const ext = blob.type.includes('png') ? 'png' : 'jpg';
+      const filename = `photo.${ext}`;
+
+      // Use Web Share API on mobile (shows native share sheet with "Save to Photos" on iOS)
+      if (navigator.canShare && navigator.canShare({ files: [new File([blob], filename, { type: blob.type })] })) {
+        await navigator.share({ files: [new File([blob], filename, { type: blob.type })] });
+      } else {
+        // Desktop fallback: trigger download
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+    } catch (e) {
+      if (e.name !== 'AbortError') alert('Could not save image: ' + e.message);
+    } finally {
+      btn.textContent = '⬇'; btn.disabled = false;
+    }
+  }
+</script>
+</body>
+</html>

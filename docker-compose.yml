@@ -1,0 +1,43 @@
+services:
+  immich-machine-learning:
+    container_name: immich_machine_learning
+    image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:-release}
+    volumes:
+      - model-cache:/cache
+    restart: always
+    healthcheck:
+      disable: false
+
+  immich-face-search:
+    build: .
+    image: immich-face-search:latest
+    container_name: immich-face-search
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:8000"
+    env_file:
+      - .env
+    environment:
+      - IMMICH_URL=${IMMICH_URL}
+      - IMMICH_API_KEY=${IMMICH_API_KEY}
+      - ML_URL=http://immich-machine-learning:3003
+    volumes:
+      - face_db_data:/app/data
+    depends_on:
+      immich-machine-learning:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/')"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  model-cache:
+  face_db_data:
